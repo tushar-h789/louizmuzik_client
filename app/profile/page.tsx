@@ -1,0 +1,931 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import {
+  Instagram,
+  Youtube,
+  Music2,
+  Users,
+  MapPin,
+  ExternalLink,
+  Play,
+  Pause,
+  Download,
+  Heart,
+  ChevronDown,
+  ChevronUp,
+  Search,
+  Check,
+  ArrowUpDown,
+  TrendingUp,
+  Clock,
+  Shuffle,
+  Loader,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { AudioPlayer } from "@/components/audio-player";
+import Layout from "@/components/layout";
+import { useGetUserProfileQuery } from "../store/api/userManagementApis/userManagementApis";
+import { useLoggedInUserQuery } from "../store/api/authApis/authApi";
+import Skeleton from "react-loading-skeleton";
+import {
+  useMelodyPlayMutation,
+  useMelodyDownloadMutation,
+  useFavoriteMelodyMutation,
+} from "@/app/store/api/melodyApis/melodyApis";
+import { WaveformDisplay } from "@/components/waveform-display";
+import { useAudioContext } from "@/components/audio-context";
+import { CollabModal } from "@/components/collab-modal";
+import { Pagination } from "@/components/ui/pagination";
+import { FaTiktok } from "react-icons/fa";
+import BpmFilter from "@/components/bpm-filter";
+import { KeySelector } from "@/components/key-selector";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useGetDiscographyQuery } from "../store/api/discographyApis/discographyApis";
+import { MelodiesBrowseTable } from "@/components/melodies-browse-table";
+
+export default function ProfilePage() {
+  const [isImageLoaded, setIsImageLoaded] = useState(false);
+  const [isCollabModalOpen, setIsCollabModalOpen] = useState(false);
+  const [selectedMelody, setSelectedMelody] = useState<any>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPacksPage, setCurrentPacksPage] = useState(1);
+  const itemsPerPage = 10;
+  const packsPerPage = 10;
+
+  // Filter states
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedKey, setSelectedKey] = useState("");
+  const [selectedGenre, setSelectedGenre] = useState("");
+  const [selectedArtistType, setSelectedArtistType] = useState("");
+  const [bpmFilter, setBpmFilter] = useState<{
+    type: "exact" | "range";
+    min?: number;
+    max?: number;
+  } | null>(null);
+
+  const [sortConfig, setSortConfig] = useState<{
+    key: string;
+    direction: "asc" | "desc";
+    type: "popular" | "recent" | "random" | "default";
+  }>({
+    key: "",
+    direction: "desc",
+    type: "popular",
+  });
+
+  // Popover states
+  const [genrePopoverOpen, setGenrePopoverOpen] = useState(false);
+  const [keyPopoverOpen, setKeyPopoverOpen] = useState(false);
+  const [artistTypePopoverOpen, setArtistTypePopoverOpen] = useState(false);
+
+  const handleImageLoad = () => {
+    setIsImageLoaded(true);
+  };
+  const [currentPlayingMelody, setCurrentPlayingMelody] = useState<any>(null);
+  const [isAudioPlayerVisible, setIsAudioPlayerVisible] = useState(false);
+  const [currentPlayingPack, setCurrentPlayingPack] = useState<any>(null);
+  const [shouldAutoPlay, setShouldAutoPlay] = useState(false);
+
+  const { data: user, refetch: refetchUser } = useLoggedInUserQuery(null);
+  const userId = user?.data?._id;
+
+  const {
+    data: userProfile,
+    isLoading: isUserProfileLoading,
+    refetch: refetchUserProfile,
+  } = useGetUserProfileQuery(userId);
+
+  const [melodyPlayCounter] = useMelodyPlayMutation();
+  const [melodyDownloadCounter] = useMelodyDownloadMutation();
+  const [favoriteMelody] = useFavoriteMelodyMutation();
+
+  const userData = userProfile?.data?.userData;
+  const melodies = userProfile?.data?.melodies;
+  const premiumPacks = userProfile?.data?.packs;
+
+  const { data: discography } = useGetDiscographyQuery(userId as string);
+  const discographyData = discography?.data || [];
+
+  // Pagination logic for packs
+  const totalPacks = premiumPacks?.length || 0;
+  const totalPacksPages = Math.ceil(totalPacks / packsPerPage);
+  const startPacksIndex = (currentPacksPage - 1) * packsPerPage;
+  const endPacksIndex = startPacksIndex + packsPerPage;
+  const currentPacks =
+    premiumPacks?.slice(startPacksIndex, endPacksIndex) || [];
+
+  const handlePacksPageChange = (page: number) => {
+    setCurrentPacksPage(page);
+  };
+
+  // Extract unique genres and artist types from melodies
+  const genres = Array.from(
+    new Set(
+      melodies?.flatMap((m: any) => {
+        if (Array.isArray(m.genre)) {
+          return m.genre;
+        }
+        return m.genre ? [m.genre] : [];
+      }) || []
+    )
+  );
+  const artistTypes = Array.from(
+    new Set(
+      melodies?.flatMap((m: any) => {
+        if (Array.isArray(m.artistType)) {
+          return m.artistType;
+        }
+        return m.artistType ? [m.artistType] : [];
+      }) || []
+    )
+  );
+
+  // Filter and sort melodies
+  const filteredAndSortedMelodies = [...(melodies || [])]
+    .filter((melody) => {
+      if (searchQuery) {
+        const searchLower = searchQuery.toLowerCase();
+        const melodyNameLower = melody.name.toLowerCase();
+        const producerNameLower = melody.producer.toLowerCase();
+
+        if (
+          !melodyNameLower.includes(searchLower) &&
+          !producerNameLower.includes(searchLower)
+        ) {
+          return false;
+        }
+      }
+
+      if (selectedKey && melody.key !== selectedKey) {
+        return false;
+      }
+
+      if (selectedGenre) {
+        if (Array.isArray(melody.genre)) {
+          if (!melody.genre.includes(selectedGenre)) {
+            return false;
+          }
+        } else if (melody.genre !== selectedGenre) {
+          return false;
+        }
+      }
+
+      if (selectedArtistType) {
+        if (Array.isArray(melody.artistType)) {
+          if (!melody.artistType.includes(selectedArtistType)) {
+            return false;
+          }
+        } else if (melody.artistType !== selectedArtistType) {
+          return false;
+        }
+      }
+
+      if (bpmFilter) {
+        if (bpmFilter.type === "exact" && bpmFilter.min) {
+          if (melody.bpm !== bpmFilter.min) {
+            return false;
+          }
+        } else if (
+          bpmFilter.type === "range" &&
+          bpmFilter.min &&
+          bpmFilter.max
+        ) {
+          if (melody.bpm < bpmFilter.min || melody.bpm > bpmFilter.max) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortConfig.type === "random") {
+        return Math.random() - 0.5;
+      }
+
+      if (sortConfig.type === "recent") {
+        const dateA = new Date(a.createdAt || "").getTime();
+        const dateB = new Date(b.createdAt || "").getTime();
+        return sortConfig.direction === "asc" ? dateA - dateB : dateB - dateA;
+      }
+
+      if (sortConfig.type === "popular") {
+        return sortConfig.direction === "asc"
+          ? a.plays - b.plays
+          : b.plays - a.plays;
+      }
+
+      if (sortConfig.key === "bpm") {
+        return sortConfig.direction === "asc" ? a.bpm - b.bpm : b.bpm - a.bpm;
+      }
+
+      const aValue = String(
+        a[sortConfig.key as keyof typeof a] || ""
+      ).toLowerCase();
+      const bValue = String(
+        b[sortConfig.key as keyof typeof b] || ""
+      ).toLowerCase();
+
+      return sortConfig.direction === "asc"
+        ? aValue.localeCompare(bValue)
+        : bValue.localeCompare(aValue);
+    });
+
+  // Pagination logic
+  const totalItems = filteredAndSortedMelodies.length;
+  const totalPages = Math.ceil(totalItems / itemsPerPage);
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const endIndex = startIndex + itemsPerPage;
+  const currentMelodies = filteredAndSortedMelodies.slice(startIndex, endIndex);
+
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+  };
+
+  // Filter handlers
+  const handleSearch = () => {
+    setCurrentPage(1);
+  };
+
+  const handleSort = (field: string) => {
+    setSortConfig((currentConfig) => {
+      if (currentConfig.key === field) {
+        return {
+          ...currentConfig,
+          direction: currentConfig.direction === "asc" ? "desc" : "asc",
+          type: "default",
+        };
+      }
+
+      return {
+        key: field,
+        direction: "asc",
+        type: "default",
+      };
+    });
+    setCurrentPage(1);
+  };
+
+  const handleSortByType = (type: "popular" | "recent" | "random") => {
+    setSortConfig({
+      key: "",
+      direction: "desc",
+      type,
+    });
+    setCurrentPage(1);
+  };
+
+  const handleBpmFilterApply = (values: {
+    type: "exact" | "range";
+    min?: number;
+    max?: number;
+  }) => {
+    setBpmFilter(values);
+    setCurrentPage(1);
+  };
+
+  const handleBpmFilterClear = () => {
+    setBpmFilter(null);
+  };
+
+  const handleGenreSelect = (genre: string) => {
+    setSelectedGenre(genre === selectedGenre ? "" : genre);
+    setCurrentPage(1);
+    setGenrePopoverOpen(false);
+  };
+
+  const handleArtistTypeSelect = (type: string) => {
+    setSelectedArtistType(type === selectedArtistType ? "" : type);
+    setCurrentPage(1);
+    setArtistTypePopoverOpen(false);
+  };
+
+  const handleClearAllFilters = () => {
+    setSearchQuery("");
+    setSelectedKey("");
+    setSelectedGenre("");
+    setSelectedArtistType("");
+    setBpmFilter(null);
+    setCurrentPage(1);
+  };
+
+  const handlePlayClick = async (melody: any) => {
+    if (currentPlayingMelody?._id === melody._id) {
+      setCurrentPlayingMelody(null);
+      setCurrentPlayingPack(null);
+      setIsAudioPlayerVisible(false);
+      setShouldAutoPlay(false);
+    } else {
+      try {
+        const response = await melodyPlayCounter(melody._id).unwrap();
+      } catch (error) {
+        console.error("Error playing melody:", error);
+      }
+
+      const melodyToPlay = {
+        _id: melody._id,
+        name: melody.name,
+        producer: melody.producer,
+        image: melody.image,
+        audio: melody.audio_path || melody.audio || melody.audioUrl,
+        audioUrl: melody.audio_path || melody.audio || melody.audioUrl,
+        bpm: melody.bpm || 120,
+        key: melody.key || "C Maj",
+        genre: melody.genre || "Unknown",
+        artistType: melody.artistType || "Producer",
+      };
+
+      setCurrentPlayingMelody(melodyToPlay);
+      setCurrentPlayingPack(null);
+      setIsAudioPlayerVisible(true);
+      setShouldAutoPlay(true);
+    }
+  };
+
+  const isMelodyFavorite = (melodyId: string) => {
+    return user?.data?.favourite_melodies?.includes(melodyId) || false;
+  };
+
+  const toggleFavorite = async (melodyId: string) => {
+    if (melodyId && userId) {
+      await favoriteMelody({ id: melodyId, userId: userId }).unwrap();
+      await Promise.all([refetchUser(), refetchUserProfile()]);
+    }
+  };
+
+  const handleDownloadClick = async (melody: any) => {
+    setSelectedMelody(melody);
+    setIsCollabModalOpen(true);
+  };
+
+  const { currentTime, duration, currentMelodyId } = useAudioContext();
+
+  const playNextMelody = () => {
+    if (!currentPlayingMelody) return;
+
+    const currentIndex = filteredAndSortedMelodies.findIndex(
+      (melody: any) => melody._id === currentPlayingMelody._id
+    );
+
+    if (currentIndex < filteredAndSortedMelodies.length - 1) {
+      const nextMelody = filteredAndSortedMelodies[currentIndex + 1];
+      handlePlayClick(nextMelody);
+    }
+  };
+
+  const playPreviousMelody = () => {
+    if (!currentPlayingMelody) return;
+
+    const currentIndex = filteredAndSortedMelodies.findIndex(
+      (melody: any) => melody._id === currentPlayingMelody._id
+    );
+
+    if (currentIndex > 0) {
+      const previousMelody = filteredAndSortedMelodies[currentIndex - 1];
+      handlePlayClick(previousMelody);
+    }
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isAudioPlayerVisible) return;
+
+      switch (event.key) {
+        case "ArrowDown":
+          event.preventDefault();
+          playNextMelody();
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          playPreviousMelody();
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [currentPlayingMelody, isAudioPlayerVisible]);
+
+  if (isUserProfileLoading) {
+    return (
+      <Layout>
+        <div className="flex justify-center items-center min-h-[90vh]">
+          <Loader className="text-2xl text-emerald-500 animate-spin" />
+        </div>
+      </Layout>
+    );
+  }
+
+  return (
+    <Layout>
+      <div
+        className={`${
+          isAudioPlayerVisible ? "mb-10" : ""
+        } min-h-screen bg-gradient-to-b from-black to-zinc-900/50`}
+      >
+        {/* Hero Section */}
+        <div className="relative h-[400px] w-full overflow-hidden">
+          {isUserProfileLoading && (
+            <Skeleton
+              height={400}
+              width="100%"
+              highlightColor="#27272a"
+              className="mb-4"
+            />
+          )}
+          {!isUserProfileLoading && (
+            <>
+              {/* Banner Image */}
+              <Image
+                src={userData?.profile_image}
+                alt="Profile Banner"
+                fill
+                className="object-cover"
+                priority
+              />
+            </>
+          )}
+          {/* Gradient Overlay */}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/40 to-black" />
+
+          {/* Profile Content */}
+          <div className="absolute bottom-0 left-0 right-0 p-4 md:p-6">
+            <div className="mx-auto max-w-7xl">
+              <div className="flex flex-col md:flex-row items-center md:items-end gap-4 md:gap-6">
+                {/* Profile Image and Follow Button */}
+                <div className="relative w-28 h-28 md:w-52 md:h-52 rounded-2xl overflow-hidden border-4 border-black shadow-[0_0_40px_rgba(0,0,0,0.3)] -mt-8 md:-mt-24">
+                  {!isImageLoaded && (
+                    <Skeleton
+                      height={160}
+                      width="100%"
+                      className="mb-4"
+                      circle={true}
+                    />
+                  )}
+
+                  <Image
+                    src={
+                      userData?.profile_image || "/path/to/default-image.jpg"
+                    }
+                    alt="Profile Image"
+                    fill
+                    className="object-cover"
+                    onLoadingComplete={handleImageLoad}
+                    style={{ display: isImageLoaded ? "block" : "none" }}
+                  />
+                </div>
+
+                {/* Profile Info */}
+                <div className="flex-1 text-center md:text-left">
+                  <div className="flex flex-col md:flex-row items-center md:items-end gap-2 md:gap-4 mb-3 md:mb-4">
+                    <div className="flex items-center gap-2 md:gap-3">
+                      <h1 className="text-2xl md:text-5xl font-bold text-white capitalize">
+                        {userData?.producer_name || "John Doe"}
+                      </h1>
+                      <div className="relative w-5 h-5 md:w-7 md:h-7 mt-0.5 md:mt-1">
+                        <Image
+                          src="/verified-badge.png"
+                          alt="Verified Producer"
+                          width={28}
+                          height={28}
+                          className="object-contain"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center">
+                      <span className="px-2 md:px-3 py-0.5 md:py-1 bg-emerald-500/20 text-emerald-500 rounded-full text-xs md:text-sm font-medium md:-mt-11">
+                        Verified Producer
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col md:flex-row items-center md:items-start gap-2 md:gap-6 text-sm md:text-base text-zinc-300">
+                    <div className="hidden md:flex items-center gap-2">
+                      <Music2 className="w-4 h-4 text-emerald-500" />
+                      <span>{userData?.melodiesCounter || "0"} Melodies</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Users className="w-4 h-4 text-emerald-500" />
+                      <span>{userData?.followersCounter || "0"} Followers</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-emerald-500" />
+                      <span>{userData?.country || "N/A"}</span>
+                    </div>
+                  </div>
+
+                  {/* Social Media Links */}
+                  <div className="flex justify-center md:justify-start gap-2 mt-6">
+                    {userData?.instagramUsername && (
+                      <Link
+                        href={`https://instagram.com/${userData?.instagramUsername}`}
+                        target="_blank"
+                        className="p-2 rounded-lg bg-zinc-800/50 hover:bg-zinc-700/50 transition-colors"
+                      >
+                        <Instagram className="w-5 h-5" />
+                      </Link>
+                    )}
+                    {userData?.youtubeUsername && (
+                      <Link
+                        href={`https://youtube.com/@${userData?.youtubeUsername}`}
+                        target="_blank"
+                        className="p-2 rounded-lg bg-zinc-800/50 hover:bg-zinc-700/50 transition-colors"
+                      >
+                        <Youtube className="w-5 h-5" />
+                      </Link>
+                    )}
+                    {userData?.tiktokUsername && (
+                      <Link
+                        href={`https://tiktok.com/@${userData?.tiktokUsername}`}
+                        target="_blank"
+                        className="p-2 rounded-lg bg-zinc-800/50 hover:bg-zinc-700/50 transition-colors"
+                      >
+                        <FaTiktok className="w-5 h-5" />
+                      </Link>
+                    )}
+                    {userData?.beatstarsUsername && (
+                      <Link
+                        href={`https://beatstars.com/${userData?.beatstarsUsername}`}
+                        target="_blank"
+                        className="p-2 rounded-lg bg-zinc-800/50 hover:bg-zinc-700/50 transition-colors"
+                      >
+                        <ExternalLink className="w-5 h-5" />
+                      </Link>
+                    )}
+                    {discographyData?.length > 0 && (
+                      <div className="">
+                        <Button
+                          asChild
+                          variant="outline"
+                          className="text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/10"
+                        >
+                          <Link
+                            href={`/profile/discography/${userId}`}
+                            className="flex items-center gap-2"
+                          >
+                            View Discography
+                          </Link>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Main Content */}
+        <div className="mx-auto max-w-7xl px-4 py-12">
+          {/* Bio Section */}
+          <div className="mb-16">
+            <div className="max-w-3xl">
+              <h2 className="text-2xl font-bold text-white mb-4">About</h2>
+              <p className="text-lg text-zinc-300 leading-relaxed">
+                {userData?.about || "N/A"}
+              </p>
+            </div>
+          </div>
+
+          {/* Premium Packs Section */}
+          {premiumPacks?.length > 0 && (
+            <div>
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6">
+                <h2 className="text-2xl font-bold text-white">
+                  <span className="capitalize"> {userData?.producer_name}</span>{" "}
+                  's Premium Packs
+                </h2>
+                {totalPacksPages > 1 && (
+                  <div className="text-sm text-zinc-400">
+                    Showing {startPacksIndex + 1}-
+                    {Math.min(endPacksIndex, totalPacks)} of {totalPacks} packs
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                {currentPacks?.map((pack: any) => (
+                  <Link
+                    key={pack._id}
+                    href={`/product/${pack._id}`}
+                    className="group relative block overflow-hidden rounded-xl bg-zinc-800/30 transition-all hover:bg-zinc-800/50"
+                  >
+                    <div className="relative aspect-square overflow-hidden">
+                      <Image
+                        src={pack.thumbnail_image}
+                        alt={pack.title}
+                        fill
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
+                    <div className="p-4">
+                      <h3 className="text-sm font-medium text-white group-hover:text-emerald-500 line-clamp-1">
+                        {pack?.title}
+                      </h3>
+                      <p className="mt-1 text-sm font-bold text-emerald-500">
+                        ${pack?.price.toFixed(2)}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+
+              {/* Packs Pagination */}
+              {totalPacksPages > 1 && (
+                <div className="mt-6">
+                  <Pagination
+                    currentPage={currentPacksPage}
+                    totalPages={totalPacksPages}
+                    onPageChange={handlePacksPageChange}
+                    totalItems={totalPacks}
+                    itemsPerPage={packsPerPage}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Melodies Section with Filters */}
+          {melodies?.length > 0 && (
+            <div className="mt-10">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6">
+                <h2 className="text-2xl font-bold text-white">
+                  <span className="capitalize">{userData?.producer_name}</span>
+                  's Melodies
+                </h2>
+
+                {/* Search Bar */}
+                <div className="flex flex-col md:flex-row w-full md:w-auto gap-3">
+                  <div className="relative flex-1 md:w-64">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="text"
+                      placeholder="Search melodies..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900/90 pl-9 pr-4 text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <Button
+                    onClick={handleSearch}
+                    className="h-10 rounded-lg bg-emerald-500 px-4 text-sm font-medium text-black hover:bg-emerald-600"
+                  >
+                    Search
+                  </Button>
+                </div>
+              </div>
+
+              {/* Filter Controls */}
+              <div className="flex flex-wrap items-center gap-3 mb-6">
+                <div className="flex items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        className="h-10 border-zinc-800 bg-zinc-900/50 text-white hover:bg-zinc-800 text-sm font-medium"
+                      >
+                        <ArrowUpDown className="mr-2 h-4 w-4" />
+                        {sortConfig.type === "popular"
+                          ? "Most Popular"
+                          : sortConfig.type === "recent"
+                          ? "Most Recent"
+                          : sortConfig.type === "random"
+                          ? "Random"
+                          : "Sort By"}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-[150px]">
+                      <DropdownMenuItem
+                        onClick={() => handleSortByType("popular")}
+                      >
+                        <TrendingUp className="mr-2 h-4 w-4" />
+                        Most Popular
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => handleSortByType("recent")}
+                      >
+                        <Clock className="mr-2 h-4 w-4" />
+                        Most Recent
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => handleSortByType("random")}
+                      >
+                        <Shuffle className="mr-2 h-4 w-4" />
+                        Random
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+
+                <Popover
+                  open={genrePopoverOpen}
+                  onOpenChange={setGenrePopoverOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className="h-10 border-zinc-800 bg-zinc-900/50 text-white hover:bg-zinc-800 gap-2"
+                    >
+                      {selectedGenre || "GENRES"}
+                      <ChevronDown className="h-4 w-4" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[200px] p-0" align="center">
+                    <Command>
+                      <CommandList>
+                        <CommandGroup>
+                          {genres.map((genre) => (
+                            <CommandItem
+                              key={genre as string}
+                              onSelect={() =>
+                                handleGenreSelect(genre as string)
+                              }
+                              className="flex items-center gap-2 cursor-pointer"
+                            >
+                              <div
+                                className={`flex-1 ${
+                                  selectedGenre === genre
+                                    ? "text-emerald-500"
+                                    : "text-white"
+                                }`}
+                              >
+                                {genre as string}
+                              </div>
+                              {selectedGenre === genre && (
+                                <Check className="h-4 w-4 text-emerald-500" />
+                              )}
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+
+                <BpmFilter
+                  onApply={handleBpmFilterApply}
+                  onClear={handleBpmFilterClear}
+                />
+
+                <Popover open={keyPopoverOpen} onOpenChange={setKeyPopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className="h-10 border-zinc-800 bg-zinc-900/50 text-white hover:bg-zinc-800 gap-2"
+                    >
+                      {selectedKey || "KEY"}
+                      <ChevronDown className="h-4 w-4" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="p-0" align="center">
+                    <KeySelector
+                      value={selectedKey}
+                      onChange={(key) => {
+                        setSelectedKey(key);
+                        setCurrentPage(1);
+                        setKeyPopoverOpen(false);
+                      }}
+                    />
+                  </PopoverContent>
+                </Popover>
+
+                <Popover
+                  open={artistTypePopoverOpen}
+                  onOpenChange={setArtistTypePopoverOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className="h-10 border-zinc-800 bg-zinc-900/50 text-white hover:bg-zinc-800 gap-2"
+                    >
+                      {selectedArtistType || "ARTIST TYPE"}
+                      <ChevronDown className="h-4 w-4" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[200px] p-0" align="center">
+                    <Command>
+                      <CommandList>
+                        <CommandGroup>
+                          {artistTypes.map((type) => (
+                            <CommandItem
+                              key={type as string}
+                              onSelect={() =>
+                                handleArtistTypeSelect(type as string)
+                              }
+                              className="flex items-center gap-2 cursor-pointer"
+                            >
+                              <div
+                                className={`flex-1 ${
+                                  selectedArtistType === type
+                                    ? "text-emerald-500"
+                                    : "text-white"
+                                }`}
+                              >
+                                {type as string}
+                              </div>
+                              {selectedArtistType === type && (
+                                <Check className="h-4 w-4 text-emerald-500" />
+                              )}
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+
+                <Button
+                  variant="outline"
+                  onClick={handleClearAllFilters}
+                  className="h-10 border-zinc-800 bg-zinc-900/50 text-white hover:bg-zinc-800"
+                >
+                  Clear Filters
+                </Button>
+              </div>
+
+              <MelodiesBrowseTable
+                melodies={currentMelodies}
+                currentPlayingMelody={currentPlayingMelody}
+                onPlayClick={handlePlayClick}
+                onDownloadClick={handleDownloadClick}
+                onFavoriteClick={toggleFavorite}
+                isFavorite={isMelodyFavorite}
+                sortConfig={sortConfig}
+                onSort={handleSort}
+                currentTime={currentTime}
+                duration={duration}
+                currentMelodyId={currentMelodyId}
+                showProducerColumn={false}
+              />
+
+              {/* Pagination */}
+              <div className="mt-6 mb-24">
+                <Pagination
+                  currentPage={currentPage}
+                  totalPages={totalPages}
+                  onPageChange={handlePageChange}
+                  totalItems={totalItems}
+                  itemsPerPage={itemsPerPage}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Audio Player */}
+        <AudioPlayer
+          key={currentPlayingMelody?.audioUrl || currentPlayingPack?.audioUrl}
+          isVisible={isAudioPlayerVisible}
+          melody={currentPlayingMelody || currentPlayingPack}
+          shouldAutoPlay={shouldAutoPlay}
+          onClose={() => {
+            setCurrentPlayingMelody(null);
+            setCurrentPlayingPack(null);
+            setIsAudioPlayerVisible(false);
+            setShouldAutoPlay(false);
+          }}
+          isFavorite={
+            currentPlayingMelody
+              ? isMelodyFavorite(currentPlayingMelody._id)
+              : false
+          }
+          onFavoriteClick={(melodyId) => toggleFavorite(melodyId)}
+          playNextMelody={playNextMelody}
+          playPreviousMelody={playPreviousMelody}
+          onEnded={playNextMelody}
+          handleDownloadClick={handleDownloadClick}
+        />
+      </div>
+      {selectedMelody && (
+        <CollabModal
+          melodyDownloadCounter={melodyDownloadCounter}
+          isOpen={isCollabModalOpen}
+          onClose={() => setIsCollabModalOpen(false)}
+          melodyData={selectedMelody}
+        />
+      )}
+    </Layout>
+  );
+}
